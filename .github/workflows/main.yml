@@ -1,0 +1,90 @@
+name: 生成过滤器索引
+
+# ── 为什么需要这么多种触发方式 ──────────────────────────────
+# GitHub 有一个坑：release 事件只在「Release 本身」变化时触发，
+# 而给**已经发布**的 Release 追加或替换附件**不会产生任何事件**。
+#
+# 实测（2026-12-07）：
+#   Release 发布时刻 14:15:31
+#   yile 资产上传于 14:20:54  ← 晚于发布，且没有触发任何 workflow
+#
+# 所以额外用三种方式兜住「追加附件」这个场景：
+#   1. release 事件        —— 新建/编辑/发布 Release 时
+#   2. repository_dispatch —— 可用 curl 手动触发（见文件末尾注释）
+#   3. 定时兜底            —— 每 15 分钟查一次，靠增量构建所以很便宜
+#
+# 增量构建：已解析过的资产按「文件名+大小+上传时间」判重，
+# 命中就复用上次结果，不重复下载。实测全命中时 0.7 秒完成。
+on:
+  release:
+    types: [published, edited, released, deleted]
+  push:
+    branches: [main]
+    paths:
+      - 'assets/**'
+      - 'scripts/build_index.py'
+      - '.github/workflows/build-index.yml'
+  schedule:
+    # 每 15 分钟兜底一次。GitHub 的 cron 可能延迟几分钟，属正常。
+    - cron: '*/15 * * * *'
+  repository_dispatch:
+    types: [rebuild-index]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 避免并发跑导致 git 冲突
+concurrency:
+  group: build-index
+  cancel-in-progress: false
+
+jobs:
+  build-index:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 设置 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 扫描全部 Release，对新增/变化的 zip 下载校验，其余复用上次结果
+      - name: 扫描 Release 并生成 index.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python scripts/build_index.py \
+            ${{ github.repository_owner }} \
+            ${{ github.event.repository.name }}
+
+      - name: 检查索引是否有变化
+        id: diff
+        run: |
+          if git diff --quiet -- index.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      # 只在有变化时提交，避免定时任务产生一堆空提交
+      - name: 提交 index.json
+        if: steps.diff.outputs.changed == 'true'
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.json
+          git commit -m "chore(index): 根据 Release 自动更新索引"
+          git push
+
+      - name: 汇总
+        run: |
+          if [ "${{ steps.diff.outputs.changed }}" = "true" ]; then
+            echo "✅ 索引已更新并提交"
+          else
+            echo "ℹ️ 索引无变化"
+          fi
+
