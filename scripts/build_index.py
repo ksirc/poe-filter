@@ -43,6 +43,11 @@ import zipfile
 import io
 from datetime import datetime, timezone
 
+try:
+    from parse_metadata import analyze_zip, friendly_display_name
+except ImportError:  # 兼容被当模块导入的情况
+    from scripts.parse_metadata import analyze_zip, friendly_display_name
+
 MAX_TOTAL_BYTES = 300 * 1024 * 1024
 MAX_ENTRIES = 5000
 AUDIO_EXT = (".mp3", ".ogg", ".wav")
@@ -75,6 +80,33 @@ def api_get(url, token=None):
         req.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=30) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def load_previous_index(root):
+    """
+    读取已有的 index.json，用于增量构建。
+
+    为什么需要增量：CI 可能每 15 分钟跑一次兜底，若每次都把几十 MB 的 zip 全下回来，
+    既慢又浪费 Actions 额度。已解析过的资产按「文件名 + 大小 + 上传时间」判重，
+    命中就复用旧结果，只下载真正新增或替换过的资产。
+    """
+    path = os.path.join(root, "index.json")
+    if not os.path.isfile(path):
+        return {}
+
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return {}
+
+    cache = {}
+    for rel in data.get("releases", []):
+        for p in rel.get("packages", []):
+            key = (p.get("assetName", ""), p.get("packageSize", 0), p.get("assetUpdatedAt", ""))
+            if key[0]:
+                cache[key] = p
+    return cache
 
 
 def api_get_bytes(url, token=None, retries=3):
@@ -125,7 +157,13 @@ def season_from_tag(tag):
 
 
 def inspect_zip_bytes(data):
-    """校验并分析 zip，返回 (fileCount, hasSound, soundDirs)。"""
+    """
+    校验并分析 zip，返回 (fileCount, hasSound, soundDirs, soundPacks)。
+
+    soundPacks 列出包内的音效套装：
+    一个包常带多套音效（如 默认/可爱妹妹/温柔姐姐/抖音小结巴），
+    文件名对齐、内容不同，玩家可任选。客户端据此让用户选择并支持事后切换。
+    """
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         infos = z.infolist()
         if len(infos) > MAX_ENTRIES:
@@ -133,8 +171,11 @@ def inspect_zip_bytes(data):
 
         total = 0
         filters = 0
+        filters_data = []      # 保存 filter 内容片段，用于提取真正引用的音效目录
         has_sound = False
         sound_dirs = set()
+        # 目录名 -> [文件数, 总字节]
+        pack_stats = {}
 
         for info in infos:
             name = info.filename.replace("\\", "/")
@@ -150,16 +191,74 @@ def inspect_zip_bytes(data):
             lower = name.lower()
             if lower.endswith(".filter"):
                 filters += 1
+                # 只读前 200KB 就够（CustomAlertSound 都在文件前部）
+                try:
+                    with z.open(info) as fh:
+                        filters_data.append(fh.read(200_000))
+                except Exception:
+                    pass
             elif lower.endswith(AUDIO_EXT):
                 has_sound = True
                 parent = os.path.dirname(name)
                 if parent:
-                    sound_dirs.add(os.path.basename(parent))
+                    dir_name = os.path.basename(parent)
+                    sound_dirs.add(dir_name)
+                    st = pack_stats.setdefault(dir_name, [0, 0])
+                    st[0] += 1
+                    st[1] += info.file_size
 
         if filters == 0:
             raise ValueError("压缩包里没有 .filter 文件")
 
-        return filters, has_sound, sorted(sound_dirs)
+        # 目标目录名必须从过滤器内容里读 —— 这才是游戏真正会去找的目录名。
+        # 不能按字母序猜：一乐的包里有 4 个音效目录，字母序第一个是「可爱妹妹版音效」，
+        # 但过滤器实际写死的是「音效」。
+        referenced = set()
+        for raw in filters_data:
+            text = None
+            for enc in ("utf-8", "gbk"):
+                try:
+                    text = raw.decode(enc)
+                    break
+                except Exception:
+                    continue
+            if text is None:
+                text = raw.decode("utf-8", errors="ignore")
+
+            for m in re.finditer(r'CustomAlertSound\s+"([^"]+)"', text, re.IGNORECASE):
+                p = m.group(1).replace("/", "\\")
+                if "\\" in p:
+                    referenced.add(p.rsplit("\\", 1)[0])
+
+        if referenced:
+            target = sorted(referenced)[0]
+        else:
+            target = sorted(sound_dirs)[0] if sound_dirs else "音效"
+
+        packs = []
+        for dir_name, (cnt, size) in pack_stats.items():
+            looks_like = ("音效" in dir_name) or (dir_name.lower() == target.lower())
+            if not looks_like or cnt < 5:
+                continue
+            is_default = dir_name.lower() == target.lower()
+            if is_default:
+                display = "默认（作者原版）"
+            elif dir_name.endswith("音效"):
+                display = dir_name[:-2].strip(" -_") or dir_name
+            else:
+                display = dir_name
+            packs.append({
+                "sourceDirectory": dir_name,
+                "displayName": display,
+                "fileCount": cnt,
+                "sizeBytes": size,
+                "isDefault": is_default,
+            })
+
+        # 默认优先，其余按完整度
+        packs.sort(key=lambda p: (not p["isDefault"], -p["fileCount"]))
+
+        return filters, has_sound, sorted(sound_dirs), packs, target
 
 
 def load_local_meta(assets_dir, asset_name):
@@ -191,6 +290,11 @@ def main(argv):
 
     root = os.getcwd()
     assets_dir = os.path.join(root, "assets")
+
+    # 增量缓存：上次已解析过的资产，命中则不重复下载
+    prev_cache = load_previous_index(root)
+    if prev_cache:
+        log(f"发现上次索引，{len(prev_cache)} 个资产可复用（未变化的不会重复下载）")
 
     errors, warnings = [], []
 
@@ -249,6 +353,25 @@ def main(argv):
 
             # 下载校验
             url = asset["browser_download_url"]
+            asset_updated = asset.get("updated_at") or asset.get("created_at") or ""
+
+            # 增量：同名 + 同大小 + 同上传时间 → 复用上次解析结果，跳过下载
+            cache_key = (name, asset["size"], asset_updated)
+            if cache_key in prev_cache:
+                cached = dict(prev_cache[cache_key])
+                cached["assetUrl"] = url          # 地址可能随 tag 变化，总是刷新
+                cached["releaseTag"] = tag
+                # meta 可能被改过（换中文名/授权），重新读取覆盖
+                meta = load_local_meta(assets_dir, name)
+                for k_src, k_dst in (("name", "name"), ("author", "author"),
+                                     ("description", "description"), ("license", "license"),
+                                     ("homepage", "homepage"), ("season", "season"),
+                                     ("game", "game")):
+                    if meta.get(k_src):
+                        cached[k_dst] = str(meta[k_src]).strip()
+                packages.append(cached)
+                log(f"  = {name}（未变化，复用上次结果）")
+                continue
             try:
                 log(f"  ↓ {name}（{asset['size'] / 1024 / 1024:.2f} MB）")
                 data = api_get_bytes(url, token)
@@ -261,7 +384,11 @@ def main(argv):
             sha = hashlib.sha256(data).hexdigest()
 
             try:
-                file_count, has_sound, sound_dirs = inspect_zip_bytes(data)
+                file_count, has_sound, sound_dirs, sound_packs, sound_target = inspect_zip_bytes(data)
+
+                # 从压缩包内容自动推断元数据（作者名、档位、音效目标等）
+                # 这样绝大多数包**不需要手写 meta.json**
+                auto = analyze_zip(data)
             except zipfile.BadZipFile:
                 msg = f"{tag}/{name}：不是有效 zip"
                 errors.append(msg)
@@ -275,35 +402,62 @@ def main(argv):
 
             meta = load_local_meta(assets_dir, name)
 
-            display = (meta.get("name") or "").strip() or pid
-            author = (meta.get("author") or "").strip() or pid
+            # 优先级：meta 手填 > 自动推断 > 文件名 id
+            # 自动推断来自包内 .filter 的文件名与内容，所以通常无需手写 meta
+            auto_author = (auto.get("series") or "").strip()
+            auto_display = friendly_display_name(auto_author)
+
+            display = (meta.get("name") or "").strip() or auto_display or pid
+            author = (meta.get("author") or "").strip() or auto_author or pid
             license_text = (meta.get("license") or "").strip()
             if not license_text:
                 warn(warnings, f"{tag}/{name}：没有 license，建议在 assets/ 补 meta 说明授权")
+
+            # 赛季：meta > 包内文件名 > 资产名 > Release tag
+            final_season = ((meta.get("season") or "").strip()
+                            or (auto.get("season") or "").strip()
+                            or season or "")
+
+            # 描述：meta > 用档位列表自动生成
+            desc = (meta.get("description") or "").strip()
+            if not desc and auto.get("stages"):
+                desc = "档位：" + "、".join(auto["stages"][:8])
+                if len(auto["stages"]) > 8:
+                    desc += f" 等 {len(auto['stages'])} 个"
 
             entry = {
                 "id": pid,
                 "name": display,
                 "author": author,
-                "season": (meta.get("season") or season or "").strip(),
+                "season": final_season,
                 "game": (meta.get("game") or "poe1").strip(),
-                "description": (meta.get("description") or "").strip(),
+                "description": desc,
                 "version": version,
                 "fileCount": file_count,
                 "packageSize": len(data),
                 "hasSound": has_sound,
                 "soundDirectories": sound_dirs,
+                "soundTargetDirectory": (auto.get("soundTarget") or sound_target),
+                "soundPacks": (auto.get("soundPacks") or sound_packs),
+                "stages": auto.get("stages") or [],
+                "autoParsed": {
+                    "series": auto_author,
+                    "season": auto.get("season") or "",
+                    "soundTarget": auto.get("soundTarget") or "",
+                },
                 "assetUrl": url,
                 "assetName": name,
                 "sha256": sha,
                 "releaseTag": tag,
+                "assetUpdatedAt": asset_updated,
                 "homepage": (meta.get("homepage") or "").strip(),
                 "license": license_text,
             }
             packages.append(entry)
 
+            src = "meta" if meta.get("name") else "自动推断"
             log(f"      {display} · {author} · v{version} · "
-                f"{file_count} 个过滤器 · {'含音效' if has_sound else '无音效'}")
+                f"{file_count} 个过滤器 · {'含音效' if has_sound else '无音效'}（来源：{src}）")
 
         if not packages:
             log(f"[{tag}] 没有可用的包，整版跳过")
