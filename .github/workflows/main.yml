@@ -61,13 +61,27 @@ jobs:
             ${{ github.repository_owner }} \
             ${{ github.event.repository.name }}
 
+      # 判断 index.json 是否变化。
+      #
+      # ⚠ 这里有个坑：不能只用 `git diff --quiet -- index.json`。
+      #   该命令只比较「已跟踪文件」的工作区差异，对**新建但未 add 的文件**
+      #   一律返回 0（视为无变化）。而 index.json 首次生成时正是未跟踪状态，
+      #   结果就是「脚本明明生成了索引，提交步骤却被跳过」。
+      #
+      # 因此先 `git add`，再用 `git diff --cached` 比较暂存区与 HEAD：
+      #   有差异 → 退出码 1 → changed=true
+      #   无差异 → 退出码 0 → changed=false
+      # 这样「新建」「修改」「内容相同」三种情况都能正确处理。
       - name: 检查索引是否有变化
         id: diff
         run: |
-          if git diff --quiet -- index.json; then
+          git add -A -- index.json
+          if git diff --cached --quiet -- index.json; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "索引内容与仓库一致，无需提交"
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "检测到索引变化，准备提交"
           fi
 
       # 只在有变化时提交，避免定时任务产生一堆空提交
@@ -88,3 +102,6 @@ jobs:
             echo "ℹ️ 索引无变化"
           fi
 
+
+#     https://api.github.com/repos/ksirc/poe-filter/dispatches \
+#     -d '{"event_type":"rebuild-index"}'
