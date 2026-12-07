@@ -1,1 +1,135 @@
-
+{
+  "schema": 2,
+  "updatedAt": "2026-12-07T18:38:28Z",
+  "notice": "本索引由仓库 CI 自动生成。收录过滤器的版权归原作者，转载须获授权。",
+  "releases": [
+    {
+      "tag": "s31",
+      "name": "s31",
+      "body": "",
+      "publishedAt": "2026-12-07T14:15:31Z",
+      "prerelease": false,
+      "htmlUrl": "https://github.com/ksirc/poe-filter/releases/tag/s31",
+      "packages": [
+        {
+          "id": "yile",
+          "name": "一乐过滤",
+          "author": "一乐",
+          "season": "S31",
+          "game": "poe1",
+          "description": "S31 赛季 8 个档位（弓系/法系/近战开荒 → 打宝），附 4 套音效（可爱妹妹版/温柔姐姐版/抖音小结巴版/音效）",
+          "version": "3.30.4",
+          "fileCount": 8,
+          "packageSize": 33610633,
+          "hasSound": true,
+          "soundDirectories": [
+            "可爱妹妹版音效",
+            "抖音小结巴版音效",
+            "温柔姐姐版音效",
+            "音效"
+          ],
+          "soundTargetDirectory": "音效",
+          "soundPacks": [
+            {
+              "sourceDirectory": "音效",
+              "displayName": "默认（作者原版）",
+              "fileCount": 252,
+              "sizeBytes": 10009728,
+              "isDefault": true
+            },
+            {
+              "sourceDirectory": "可爱妹妹版音效",
+              "displayName": "可爱妹妹版",
+              "fileCount": 252,
+              "sizeBytes": 10009728,
+              "isDefault": false
+            },
+            {
+              "sourceDirectory": "温柔姐姐版音效",
+              "displayName": "温柔姐姐版",
+              "fileCount": 252,
+              "sizeBytes": 9879221,
+              "isDefault": false
+            },
+            {
+              "sourceDirectory": "抖音小结巴版音效",
+              "displayName": "抖音小结巴版",
+              "fileCount": 250,
+              "sizeBytes": 11116413,
+              "isDefault": false
+            }
+          ],
+          "stages": [
+            "lv1-68 弓系开荒",
+            "lv1-68 法系开荒",
+            "lv1-68 近战开荒",
+            "lv68-90 异界",
+            "lv90-96 异界后期",
+            "lv90-96 速刷",
+            "lv96-100 速刷后期",
+            "lv100 打宝"
+          ],
+          "autoParsed": {
+            "series": "一乐过滤",
+            "season": "S31",
+            "soundTarget": "音效"
+          },
+          "assetUrl": "https://github.com/ksirc/poe-filter/releases/download/s31/yile-s31-3.30.4.zip",
+          "assetName": "yile-s31-3.30.4.zip",
+          "sha256": "16f9a6c3c417d5fa4d314702e086ed28ab467b05ad3a282890e3feacd03da1c6",
+          "releaseTag": "s31",
+          "assetUpdatedAt": "2026-12-07T14:24:46Z",
+          "homepage": "https://github.com/ksirc/poe-filter",
+          "license": "过滤器版权归一乐所有，仅做非商业分发。转载前请联系原作者取得授权"
+        },
+        {
+          "id": "wenzi",
+          "name": "文子过滤（小结巴音效）",
+          "author": "文子",
+          "season": "S31",
+          "game": "poe1",
+          "description": "S31 巫影赛季 V3.30.4 终局版，8 个档位，含小结巴音效",
+          "version": "3.30.4",
+          "fileCount": 8,
+          "packageSize": 6460453,
+          "hasSound": true,
+          "soundDirectories": [
+            "文子过滤音效"
+          ],
+          "soundTargetDirectory": "文子过滤音效",
+          "soundPacks": [
+            {
+              "sourceDirectory": "文子过滤音效",
+              "displayName": "默认（作者原版）",
+              "fileCount": 247,
+              "sizeBytes": 7434300,
+              "isDefault": true
+            }
+          ],
+          "stages": [
+            "开荒 1-70",
+            "异界 60-80",
+            "过渡 75-92",
+            "速刷 80-96",
+            "打宝 90-100",
+            "进阶打宝 90-100",
+            "万粉打宝 刷图打宝专用，攻坚和打BOSS别用",
+            "神圣打宝 终局打宝，屏蔽BOSS掉落暗金，攻坚和打BOSS别用，终局刷图专用"
+          ],
+          "autoParsed": {
+            "series": "过滤By文子",
+            "season": "S31",
+            "soundTarget": "文子过滤音效"
+          },
+          "assetUrl": "https://github.com/ksirc/poe-filter/releases/download/s31/wenzi-s31-3.30.4.zip",
+          "assetName": "wenzi-s31-3.30.4.zip",
+          "sha256": "8edc6569351c0808535a3ea4eacf5a53ceb2139c4834067b064b596235a5bdf0",
+          "releaseTag": "s31",
+          "assetUpdatedAt": "2026-12-07T14:15:02Z",
+          "homepage": "https://github.com/ksirc/poe-filter",
+          "license": "过滤器版权归文子所有，可转载但拒绝商业买卖；音效版权归小结巴所有，不得单独提取他用"
+        }
+      ]
+    }
+  ]
+}
